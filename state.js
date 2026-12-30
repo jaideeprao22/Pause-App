@@ -1193,7 +1193,23 @@ async function saveAssessmentToCloud(){
 // ============================================================
 // STAGE 2: POST-ASSESSMENT RESEARCH DATA
 // ============================================================
+// True only for someone who is signed in, chose "Yes" to research, and has not
+// withdrawn. These are the same three checks saveAssessmentToCloud() makes.
+function isResearchParticipant(){
+  if(!currentUser) return false;
+  if(localStorage.getItem('pause_research_withdrawn')) return false;
+  const rc = safeJsonParse('pause_research_consent', null);
+  return !!(rc && rc.consented === true);
+}
+
 async function savePostAssessmentData(){
+  // Consent can change while the questions are open (sign-out or withdrawal).
+  // Close quietly: nothing is stored, sent, or thanked for.
+  if(!isResearchParticipant()){
+    closeModal('postAssessmentModal');
+    return;
+  }
+
   const questions = document.querySelectorAll('#postAssessQuestions .post-assess-q');
   const answers = {};
   let allAnswered = true;

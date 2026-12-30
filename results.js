@@ -494,8 +494,10 @@ function showHWSModal(){
 // ============================================================
 // POST-ASSESSMENT RESEARCH PROMPT — Stage 2
 // Shows once per calendar day regardless of how many tests are taken
+// Shown only to signed-in users who agreed to take part in the research
 // ============================================================
 function renderPostAssessmentPrompt(){
+  if(typeof isResearchParticipant !== 'function' || !isResearchParticipant()) return;
   if(Object.keys(disorderScores).length === 0) return;
 
   // ── DAILY GATE: show at most once per calendar day ──
@@ -580,7 +582,7 @@ function renderPostAssessmentPrompt(){
   // Stamp today before opening so even a dismissal counts as "shown"
   localStorage.setItem('pause_post_assess_shown_date', todayKey);
 
-  setTimeout(() => openModal('postAssessmentModal'), 2000);
+  setTimeout(() => { if(isResearchParticipant()) openModal('postAssessmentModal'); }, 2000);
 }
 
 // C1 FIX: renderHomeDisorders() is defined ONLY in assessment.js (loads first).
