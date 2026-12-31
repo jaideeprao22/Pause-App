@@ -76,10 +76,11 @@ function saveScores(){
   saveScoresLocal();
   // History entry + cloud sync — only runs when a full assessment is finished
   const history = safeJsonParse('pauseV2History', []);
-  history.unshift({dws:dwsScore, hws:hwsScore, disorder:{...disorderScores}, impact:{...impactScores}, date:new Date().toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'})});
+  const id = Date.now();
+  history.unshift({id, unsynced:_entryOwner(), dws:dwsScore, hws:hwsScore, disorder:{...disorderScores}, impact:{...impactScores}, date:new Date().toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'})});
   if(history.length > 20) history.splice(20);
   localStorage.setItem('pauseV2History', JSON.stringify(history));
-  saveAssessmentToCloud();
+  saveAssessmentToCloud(id);
 }
 
 // ============================================================

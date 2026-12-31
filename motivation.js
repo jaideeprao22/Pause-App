@@ -197,7 +197,7 @@ function logMood(value){
   const today = new Date().toISOString().split('T')[0];
   // Replace any prior entry for today so "Change" overwrites instead of duplicating
   const moodLog = safeJsonParse('moodLog', []).filter(m => m.date !== today);
-  moodLog.unshift({date: today, value});
+  moodLog.unshift({date: today, value, unsynced: _entryOwner()});
   if(moodLog.length > 60) moodLog.splice(60);
   localStorage.setItem('moodLog', JSON.stringify(moodLog));
   if(typeof saveMoodToCloud === 'function') saveMoodToCloud(today, value);

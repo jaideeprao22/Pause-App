@@ -6,8 +6,8 @@ function saveScreenTime(hours){
   const log = safeJsonParse('screenTimeLog', []);
   const today = new Date().toISOString().split('T')[0];
   const existing = log.findIndex(e => e.date === today);
-  if(existing >= 0) log[existing].hours = hours;
-  else log.unshift({date: today, hours});
+  if(existing >= 0) Object.assign(log[existing], {hours, unsynced: _entryOwner()});
+  else log.unshift({date: today, hours, unsynced: _entryOwner()});
   if(log.length > 30) log.splice(30);
   localStorage.setItem('screenTimeLog', JSON.stringify(log));
   if(typeof saveScreenTimeToCloud === 'function') saveScreenTimeToCloud(today, hours);

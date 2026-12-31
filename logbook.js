@@ -121,7 +121,8 @@ function saveLogEntry(){
     promptIdx: currentPromptIdx,
     prompt: prompt.text.substring(0, 30) + '...',
     text,
-    createdAt: new Date().toISOString()
+    createdAt: new Date().toISOString(),
+    unsynced: _entryOwner()
   };
   if(existingIdx >= 0) entries[existingIdx] = entry;
   else entries.unshift(entry);
@@ -138,13 +139,15 @@ function saveLogEntry(){
 async function saveLogToCloud(entry){
   if(!currentUser || typeof PauseAPI === 'undefined') return;
   try {
-    await PauseAPI.logbook.save({
+    const { error } = await PauseAPI.logbook.save({
       id: entry.id,
       date: entry.date,
       prompt: entry.prompt,
       text: entry.text,
       created_at: entry.createdAt
     });
+    if(error){ console.warn('Logbook sync error:', error); _showSyncErrorToast(); }
+    else _markSynced('pauseLogbook', 'id', entry, e => e.createdAt === entry.createdAt);
   } catch(e){ console.log('Logbook save error:', e); }
 }
 

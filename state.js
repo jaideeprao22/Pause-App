@@ -822,6 +822,7 @@ async function saveMoodToCloud(date, value){
   try {
     const { error } = await PauseAPI.mood.save(date, value);
     if(error){ console.warn('Mood sync error:', error); _showSyncErrorToast(); }
+    else _markSynced('moodLog', 'date', { date }, e => e.value === value);
   } catch(e){ console.warn('Mood sync error:', e); _showSyncErrorToast(); }
 }
 
@@ -839,6 +840,7 @@ async function saveScreenTimeToCloud(date, hours){
   try {
     const { error } = await PauseAPI.screentime.save(date, hours);
     if(error){ console.warn('ScreenTime sync error:', error); _showSyncErrorToast(); }
+    else _markSynced('screenTimeLog', 'date', { date }, e => e.hours === hours);
   } catch(e){ console.warn('ScreenTime sync error:', e); _showSyncErrorToast(); }
 }
 
@@ -928,6 +930,50 @@ function _isValidPack(p){
   return true;
 }
 
+// ---- Entries that the cloud does not hold yet ----
+// Each new entry is marked with whose it is: the signed-in user's id, or
+// 'guest'. The mark goes when the cloud confirms the save. At sign-in a guest's
+// entries join the account that signs in; entries marked for another user are
+// never merged or uploaded.
+function _entryOwner(){ return currentUser ? currentUser.id : 'guest'; }
+
+function _isSame(a, b, field){ return String(a[field]) === String(b[field]); }
+
+function _markSynced(key, field, saved, same){
+  const list = safeJsonParse(key, []);
+  if(!Array.isArray(list)) return;
+  const e = list.find(x => x && _isSame(x, saved, field));
+  if(!e || !e.unsynced || !same(e)) return; // changed again while saving
+  delete e.unsynced;
+  localStorage.setItem(key, JSON.stringify(list));
+}
+
+// Puts the cloud's list on this device and keeps the entries it lacks.
+// Returns those entries, for upload.
+function _mergeCloudList(key, remote, field, userId, when){
+  const read = k => { const v = safeJsonParse(k, []); return Array.isArray(v) ? v.filter(Boolean) : []; };
+  const parked = key + '_unsynced_';
+  const all = [...read(key), ...read(parked + userId)];
+  localStorage.removeItem(parked + userId);
+  // On a shared phone, set aside what another account has not uploaded yet.
+  const local = [];
+  all.forEach(e => {
+    if(!e.unsynced || e.unsynced === 'guest' || e.unsynced === userId) local.push(e);
+    else localStorage.setItem(parked + e.unsynced, JSON.stringify([...read(parked + e.unsynced), e]));
+  });
+  const mine = local.filter(e => e.unsynced === 'guest' || e.unsynced === userId);
+  mine.forEach(e => { e.unsynced = userId; });
+  if(!remote.length){
+    // An empty cloud list leaves what is on the device in place.
+    if(all.length) localStorage.setItem(key, JSON.stringify(local));
+    return mine;
+  }
+  const rest = field ? remote.filter(r => !mine.some(e => _isSame(e, r, field))) : remote;
+  const merged = [...mine, ...rest].sort((a, b) => (Date.parse(when(b)) || 0) - (Date.parse(when(a)) || 0));
+  localStorage.setItem(key, JSON.stringify(merged));
+  return mine;
+}
+
 // Each entry resolves to a plain { data, error } pair. `userId` is no longer
 // used to scope anything — the proxy derives ownership from the session token —
 // but it is still the key for the per-user localStorage namespace.
@@ -974,8 +1020,8 @@ async function loadAllUserDataFromCloud(userId){
         impact:   r.impact_scores   || {},
         date:     new Date(r.created_at || Date.now()).toLocaleDateString('en-IN', { day:'numeric', month:'short', year:'numeric' })
       }));
-      localStorage.setItem('pauseV2History', JSON.stringify(history));
-      const latest = history[0];
+      _mergeCloudList('pauseV2History', history, null, userId, e => e.date);
+      const latest = safeJsonParse('pauseV2History', history)[0];
       if(latest){
         if(typeof disorderScores !== 'undefined') disorderScores = latest.disorder || {};
         if(typeof impactScores   !== 'undefined') impactScores   = latest.impact   || {};
@@ -991,6 +1037,8 @@ async function loadAllUserDataFromCloud(userId){
         if(typeof updateHWSDisplay      === 'function') updateHWSDisplay();
         if(typeof renderHomeDisorders   === 'function') renderHomeDisorders();
       }
+    } else if(!assessR.error && Array.isArray(assessR.data)){
+      _mergeCloudList('pauseV2History', [], null, userId, e => e.date);
     } else if(assessR.error){
       console.warn('Assessments fetch error:', assessR.error); _showSyncErrorToast();
     }
@@ -1003,8 +1051,8 @@ async function loadAllUserDataFromCloud(userId){
 
   // ---- Logbook ----
   try {
-    // BUG-002 FIX: skip overwrite when remote is empty (preserve local entries).
-    if(!logR.error && Array.isArray(logR.data) && logR.data.length){
+    // BUG-002 FIX: keep entries on this device that the cloud lacks, and send them.
+    if(!logR.error && Array.isArray(logR.data)){
       const entries = logR.data.map(r => ({
         id:        String(r.id),
         date:      r.date,
@@ -1013,7 +1061,8 @@ async function loadAllUserDataFromCloud(userId){
         text:      r.text   || '',
         createdAt: r.created_at
       }));
-      localStorage.setItem('pauseLogbook', JSON.stringify(entries));
+      _mergeCloudList('pauseLogbook', entries, 'id', userId, e => e.createdAt || e.date)
+        .forEach(e => saveLogToCloud(e));
     }
   } catch(e){ console.warn('Logbook fetch error:', e); }
 
@@ -1030,19 +1079,21 @@ async function loadAllUserDataFromCloud(userId){
 
   // ---- MoodLog ----
   try {
-    // BUG-002 FIX: skip overwrite when remote is empty (preserve local entries).
-    if(!moodR.error && Array.isArray(moodR.data) && moodR.data.length){
+    // BUG-002 FIX: keep entries on this device that the cloud lacks, and send them.
+    if(!moodR.error && Array.isArray(moodR.data)){
       const moodLog = moodR.data.map(r => ({ date: r.date, value: r.value }));
-      localStorage.setItem('moodLog', JSON.stringify(moodLog));
+      _mergeCloudList('moodLog', moodLog, 'date', userId, e => e.date)
+        .forEach(e => saveMoodToCloud(e.date, e.value));
     }
   } catch(e){ console.warn('MoodLog fetch error:', e); }
 
   // ---- ScreenTime ----
   try {
-    // BUG-002 FIX: skip overwrite when remote is empty (preserve local entries).
-    if(!stR.error && Array.isArray(stR.data) && stR.data.length){
+    // BUG-002 FIX: keep entries on this device that the cloud lacks, and send them.
+    if(!stR.error && Array.isArray(stR.data)){
       const log = stR.data.map(r => ({ date: r.date, hours: r.hours }));
-      localStorage.setItem('screenTimeLog', JSON.stringify(log));
+      _mergeCloudList('screenTimeLog', log, 'date', userId, e => e.date)
+        .forEach(e => saveScreenTimeToCloud(e.date, e.hours));
     }
   } catch(e){ console.warn('ScreenTime fetch error:', e); }
 
@@ -1125,7 +1176,7 @@ function showUserModal(){
 // ============================================================
 // SAVE ASSESSMENT TO THE CLOUD
 // ============================================================
-async function saveAssessmentToCloud(){
+async function saveAssessmentToCloud(historyId){
   if(!currentUser) return;
   if(localStorage.getItem('pause_research_withdrawn')) return; // BUG19 FIX: respect withdrawal
 
@@ -1185,6 +1236,7 @@ async function saveAssessmentToCloud(){
 
     // Store row ID so Stage 2 post-assessment UPDATE can target the correct row
     if(!error && data && data.id){
+      _markSynced('pauseV2History', 'id', { id: historyId }, () => true);
       localStorage.setItem('pause_last_assessment_id', data.id);
     }
   } catch(e){ console.log('Assessment save error:', e); }
